@@ -84,7 +84,7 @@ button{font:inherit;cursor:pointer}
   <div class="opt"><span>お知らせの声</span><button class="sw" id="voice" aria-label="お知らせの声"></button></div>
   <div class="opt"><span>ポーンの間隔</span><div class="seg-btns" id="poon"><button data-v="10">10秒</button><button data-v="20">20秒</button><button data-v="30">30秒</button></div></div>
   <div class="opt"><span>予告音つき</span><div class="seg-btns" id="seq"><button data-v="30">30秒</button><button data-v="60">60秒</button></div></div>
-  <div class="note">インターネット（情報通信研究機構の日本標準時）に接続できたときはその時刻に合わせ、接続できないときはこの端末の時計で鳴ります。声はJJY（標準電波）の時報音声の「時」「分」に、ブラウザの読み上げで「秒」を足しています。</div>
+  <div class="note">インターネットの時刻サービスに接続できたときはその時刻に合わせ、接続できないときはこの端末の時計で鳴ります。声はJJY（標準電波）の時報音声の「時」「分」に、ブラウザの読み上げで「秒」を足しています。</div>
 </footer>
 
 <script>
@@ -93,22 +93,35 @@ const WD="日月火水木金土";
 // ---- インターネットの時刻 ----
 let tOff=0,netOk=false,lastSync=0;
 function nowMs(){return Date.now()+tOff}
-const NTP=["https://ntp-a1.nict.go.jp/cgi-bin/json","https://ntp-b1.nict.go.jp/cgi-bin/json"];
-async function syncOnce(url){const best=[];for(let i=0;i<3;i++){const t0=Date.now();const r=await fetch(url+"?"+(t0/1000),{cache:"no-store"});const j=await r.json();const t1=Date.now();
-  if(typeof j.st!=="number")throw 0;best.push({rtt:t1-t0,off:j.st*1000-(t0+t1)/2})}
-  best.sort((a,b)=>a.rtt-b.rtt);return best[0]}
-function jsonp(url){return new Promise((ok,ng)=>{const cb="__ntp"+Math.random().toString(36).slice(2),s=document.createElement("script"),t0=Date.now();
-  const tm=setTimeout(()=>{done();ng()},5000);function done(){clearTimeout(tm);delete window[cb];s.remove()}
-  window[cb]=j=>{const t1=Date.now();done();typeof j.st==="number"?ok({off:j.st*1000-(t0+t1)/2}):ng()};
-  s.onerror=()=>{done();ng()};s.src=url+"?callback="+cb+"&"+(t0/1000);document.head.appendChild(s)})}
+// 外部の時刻API（どれか1つでも答えれば使う）→だめならこのページのサーバーのDate
+const SRC=[
+ {name:"time.now",url:"https://time.now/developer/api/timezone/Asia/Tokyo"},
+ {name:"timeapi.world",url:"https://timeapi.world/api/timezone/Asia/Tokyo"},
+ {name:"worldtimeapi",url:"https://worldtimeapi.org/api/timezone/Asia/Tokyo"},
+ {name:"timeapi.io",url:"https://timeapi.io/api/time/current/zone?timeZone=Asia/Tokyo"}];
+function tfetch(url,opt={},ms=4000){const c=new AbortController(),tm=setTimeout(()=>c.abort(),ms);return fetch(url,Object.assign({cache:"no-store",signal:c.signal},opt)).finally(()=>clearTimeout(tm))}
+function parseTime(j){
+  for(const k of["utc_datetime","datetime"])if(typeof j[k]==="string"&&/[zZ]|[+-]\d\d:?\d\d$/.test(j[k])){const v=Date.parse(j[k].replace(/(\.\d{3})\d+/,"$1"));if(v)return v}
+  if(typeof j.dateTime==="string"){const v=Date.parse(j.dateTime.slice(0,23)+"+09:00");if(v)return v}
+  if(typeof j.unixtime==="number")return j.unixtime*1000+500;
+  return null}
+async function viaApi(src){const best=[];for(let i=0;i<3;i++){const t0=Date.now();const r=await tfetch(src.url);if(!r.ok)throw 0;const j=await r.json();const t1=Date.now();
+  const v=parseTime(j);if(!v)throw 0;best.push({rtt:t1-t0,off:v-(t0+t1)/2})}
+  best.sort((a,b)=>a.rtt-b.rtt);return{off:best[0].off,src:src.name}}
+async function viaOrigin(){ // 同じサーバーのDateヘッダー（1秒単位）が変わる瞬間を探して細かく合わせる
+  if(!/^https?:$/.test(location.protocol))throw 0;let prev=null;const end=Date.now()+3500;
+  while(Date.now()<end){const t0=Date.now();const r=await tfetch(location.pathname+"?t="+t0,{method:"HEAD"});const t1=Date.now();const d=Date.parse(r.headers.get("Date"));if(!d)throw 0;
+    if(prev&&d===prev.d+1000)return{off:d-(prev.t1+t0)/2,src:"サイトのサーバー"};prev={d,t0,t1};await new Promise(z=>setTimeout(z,90))}
+  if(prev)return{off:prev.d+500-(prev.t0+prev.t1)/2,src:"サイトのサーバー"};throw 0}
+let srcName="";
 async function sync(){let res=null;
-  if(navigator.onLine!==false)for(const u of NTP){try{res=await syncOnce(u);break}catch(e){}}
-  if(!res&&navigator.onLine!==false)for(const u of NTP){try{res=await jsonp(u);break}catch(e){}}
-  if(res){tOff=res.off;netOk=true;lastSync=Date.now()}else if(Date.now()-lastSync>15*60e3)netOk=false;
+  if(navigator.onLine!==false){for(const s of SRC){try{res=await viaApi(s);break}catch(e){}}
+    if(!res)try{res=await viaOrigin()}catch(e){}}
+  if(res){tOff=res.off;srcName=res.src;netOk=true;lastSync=Date.now()}else if(Date.now()-lastSync>15*60e3)netOk=false;
   showNet(res)}
 function showNet(res){const n=document.getElementById("net");n.className="net "+(netOk?"ok":"ng");
   document.getElementById("netMark").textContent=netOk?"○":"×";
-  document.getElementById("netInfo").textContent=netOk?("日本標準時に合わせ済み（端末との差 "+(tOff/1000>=0?"+":"")+(tOff/1000).toFixed(2)+"秒）"):"端末の時計で表示中"}
+  document.getElementById("netInfo").textContent=netOk?(srcName+"に合わせ済み（端末との差 "+(tOff/1000>=0?"+":"")+(tOff/1000).toFixed(2)+"秒）"):"端末の時計で表示中"}
 addEventListener("online",sync);addEventListener("offline",()=>{netOk=false;showNet()});
 sync();setInterval(sync,10*60e3);
 // ---- 7セグ表示（DSEG7フォント）----
