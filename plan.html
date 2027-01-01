@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>117録音プランナー</title>
+<meta name="claude:search" content="みどりの時報の声の部品をそろえるために、117の時報へいつ電話して録音すればよいかを計算するページ。足りない「午前」「◯時」「◯分」を、できるだけ短い通話でそろえる時刻の一覧と、次の通話までの残り時間、料金の目安を出します。録った部品は印を付けて管理できます。">
+<style>
+:root{--bg:#07090a;--ink:#d6dee2;--mut:#7d8f98;--line:#1f272c;--ok:#3ee07a;--no:#2a3338;--acc:#d8f4ff}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Hiragino Sans","Noto Sans JP","Yu Gothic",sans-serif}
+header{display:flex;align-items:center;gap:12px;padding:14px 20px;border-bottom:1px solid var(--line)}
+header h1{margin:0;font-size:20px;letter-spacing:.08em}
+main{max-width:1100px;margin:0 auto;padding:18px 16px 40px;display:grid;gap:22px}
+h2{font-size:17px;margin:0 0 10px;color:#e8f5ec}
+.next{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px 20px;align-items:center;background:#0c1114;border:1px solid var(--line);border-radius:10px;padding:16px 18px}
+.next .when{font-size:34px;font-weight:700;color:var(--acc);font-variant-numeric:tabular-nums;letter-spacing:.03em}
+.next .cd{font-size:15px;color:var(--mut)}
+.next .cov{grid-column:1/-1;font-size:15px}
+.grid{display:grid;gap:6px}
+.mins{grid-template-columns:repeat(10,minmax(0,1fr))}
+.hrs{grid-template-columns:repeat(12,minmax(0,1fr))}
+.ap{grid-template-columns:repeat(2,minmax(0,140px))}
+.c{border:1px solid var(--line);background:var(--no);color:var(--mut);border-radius:6px;padding:6px 0;text-align:center;font-size:14px;cursor:pointer;min-height:36px;font-variant-numeric:tabular-nums}
+.c.have{background:#123a24;border-color:#2f7a4a;color:#d6f8e2}
+.c:focus-visible,button:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.legend{font-size:13px;color:var(--mut);margin-top:6px}
+.row{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;font-size:15px}
+input[type=number]{width:5em;font:inherit;font-size:16px;background:#0c1013;color:var(--ink);border:1px solid #2a343a;border-radius:6px;padding:6px 8px}
+button{font:inherit;cursor:pointer;background:#0c1013;color:#c9d6dc;border:1px solid #2a343a;border-radius:6px;padding:8px 14px;min-height:40px}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--mut);font-weight:500;font-size:13px}
+td.t{white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--acc)}
+td.done{color:var(--mut);text-decoration:line-through}
+.sum{font-size:15px;color:var(--mut)}
+.sum b{color:var(--ink)}
+@media(max-width:640px){.hrs{grid-template-columns:repeat(6,minmax(0,1fr))}.next .when{font-size:26px}.next{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header><h1>117録音プランナー</h1><span class="sum">みどりの時報の声の部品をそろえる</span></header>
+<main>
+  <section class="next" id="next"></section>
+
+  <section>
+    <h2>録音のプラン</h2>
+    <div class="row">
+      <label>1回の通話 <input type="number" id="len" min="1" max="60" step="1"> 分</label>
+      <label>かけられる時間 <input type="number" id="from" min="0" max="23" step="1"> 時 〜 <input type="number" id="to" min="1" max="24" step="1"> 時</label>
+      <label>料金 <input type="number" id="yen" min="0" step="0.1"> 円 / 3分</label>
+      <span class="sum" id="total"></span>
+    </div>
+    <table style="margin-top:10px">
+      <thead><tr><th>かける時刻</th><th>そろう部品</th><th></th></tr></thead>
+      <tbody id="plan"></tbody>
+    </table>
+    <div class="legend">今から24時間のうち「かけられる時間」の中で、足りない部品がいちばん多くそろう時刻から順に選んでいます。通話は表の時刻の10秒前からつないでおくと確実です（117は次の区切りの時刻を約8秒前から読み上げるため）。</div>
+  </section>
+
+  <section>
+    <h2>部品の状態</h2>
+    <div class="grid ap" id="g-ap"></div>
+    <div class="grid hrs" id="g-h" style="margin-top:8px"></div>
+    <div class="grid mins" id="g-m" style="margin-top:8px"></div>
+    <div class="legend">緑はそろっている部品です。押すと、そろった・まだを切り替えられます（この端末に保存されます）。秒の部分（10〜50秒、ちょうど）はもうそろっています。</div>
+    <div class="row" style="margin-top:10px"><button id="reset">最初の状態に戻す</button></div>
+  </section>
+</main>
+<script>
+{
+// みどりの時報 Ver.3 に入っている117の部品
+const DEFAULT={ap:{AM:false,PM:true},h:{0:true},m:{19:true,20:true,21:true}};
+const KEY="jiho-plan";
+let S;try{S=JSON.parse(localStorage.getItem(KEY))}catch(e){}
+if(!S||!S.have)S={have:structuredClone(DEFAULT),len:3,yen:8.8,done:[]};
+if(S.from==null){S.from=7;S.to=23}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
+const $=id=>document.getElementById(id);
+const lenEl=$("len"),yenEl=$("yen");lenEl.value=S.len;yenEl.value=S.yen;
+lenEl.oninput=()=>{S.len=Math.max(1,Math.min(60,+lenEl.value||3));save();render()};
+yenEl.oninput=()=>{S.yen=Math.max(0,+yenEl.value||0);save();render()};
+const fromEl=$("from"),toEl=$("to");fromEl.value=S.from;toEl.value=S.to;
+fromEl.oninput=()=>{S.from=Math.max(0,Math.min(23,+fromEl.value||0));save();render()};
+toEl.oninput=()=>{S.to=Math.max(1,Math.min(24,+toEl.value||24));save();render()};
+$("reset").onclick=()=>{S.have=structuredClone(DEFAULT);S.done=[];save();render()};
+
+const pad=n=>String(n).padStart(2,"0");
+const hName=h=>h+"時";
+function missing(){
+  const H=S.have,out={ap:[],h:[],m:[]};
+  for(const k of["AM","PM"])if(!H.ap[k])out.ap.push(k);
+  for(let h=0;h<12;h++)if(!H.h[h])out.h.push(h);
+  for(let m=0;m<60;m++)if(!H.m[m])out.m.push(m);
+  return out}
+// ある時刻から L 分つないだときにそろう部品
+function covers(start,L){
+  const res={ap:new Set(),h:new Set(),m:new Set()};
+  // 区切りの時刻 T（10秒ごと）のお知らせは T の約8秒前に流れる。つないでいる間に流れるものを数える
+  const s=start.getTime(),e=s+L*60e3;
+  let T=Math.ceil((s+9000)/10000)*10000;
+  for(;T-8500<e;T+=10000){const d=new Date(T);if(T-8500<s)continue;
+    const h=d.getHours();res.ap.add(h<12?"AM":"PM");res.h.add(h%12);res.m.add(d.getMinutes())}
+  return res}
+function gain(c,need){let n=0;for(const k of["ap","h","m"])for(const x of c[k])if(need[k].has(x))n++;return n}
+function plan(){
+  const mis=missing(),need={ap:new Set(mis.ap),h:new Set(mis.h),m:new Set(mis.m)};
+  const now=new Date(),base=new Date(now);base.setSeconds(50,0);if(base<=now)base.setMinutes(base.getMinutes()+1);
+  base.setMinutes(base.getMinutes()-1); // 候補は「◯分50秒」から
+  const L=S.len,list=[];
+  for(let guard=0;guard<80;guard++){
+    let best=null,bg=0;
+    for(let i=1;i<=24*60;i++){const st=new Date(base.getTime()+i*60e3);
+      // 他の通話と重ならないように
+      if(list.some(p=>Math.abs(p.start-st)<L*60e3))continue;
+      const en=new Date(st.getTime()+L*60e3),hs=st.getHours(),he=en.getHours()+(en.getMinutes()||en.getSeconds()?1:0)+(en.getDate()!==st.getDate()?24:0);
+      if(hs<S.from||he>S.to)continue;
+      const c=covers(st,L),g=gain(c,need);if(g>bg){bg=g;best={start:st,c}}}
+    if(!best)break;
+    const got={ap:[],h:[],m:[]};for(const k of["ap","h","m"])for(const x of best.c[k])if(need[k].has(x)){need[k].delete(x);got[k].push(x)}
+    list.push({start:best.start,got});
+    if(!need.ap.size&&!need.h.size&&!need.m.size)break}
+  list.sort((a,b)=>a.start-b.start);
+  // 続けてかける通話は1回にまとめる
+  const merged=[];for(const p of list){const last=merged[merged.length-1];
+    if(last&&p.start-last.end<=1000){last.end=new Date(p.start.getTime()+L*60e3);for(const k of["ap","h","m"])last.got[k].push(...p.got[k])}
+    else merged.push({start:p.start,end:new Date(p.start.getTime()+L*60e3),got:p.got})}
+  return merged}
+function gotText(g){const a=[];
+  if(g.ap.length)a.push(g.ap.map(x=>x==="AM"?"午前":"午後").join("・"));
+  if(g.h.length)a.push(g.h.map(hName).join("・"));
+  if(g.m.length){const ms=[...new Set(g.m)].sort((x,y)=>x-y),r=[];for(const x of ms){const l=r[r.length-1];if(l&&x===l[1]+1)l[1]=x;else r.push([x,x])}
+    a.push(r.map(([s,e])=>s===e?s+"分":(e===s+1?s+"分・"+e+"分":s+"〜"+e+"分")).join("・"))}
+  return a.join("、")}
+const fmt=d=>{const t=new Date();const day=d.getDate()===t.getDate()?"今日":"明日";return day+" "+pad(d.getHours())+":"+pad(d.getMinutes())+":"+pad(d.getSeconds())};
+let P=[];
+function render(){
+  P=plan();
+  const tb=$("plan");tb.innerHTML="";
+  if(!P.length){tb.innerHTML='<tr><td colspan="3">足りない部品はありません。</td></tr>'}
+  for(const p of P){const tr=document.createElement("tr");
+    const end=p.end;
+    tr.innerHTML='<td class="t"></td><td></td><td></td>';
+    tr.children[0].textContent=fmt(p.start)+" 〜 "+pad(end.getHours())+":"+pad(end.getMinutes());
+    tr.children[1].textContent=gotText(p.got);
+    const b=document.createElement("button");b.textContent="録った";b.onclick=()=>{
+      for(const x of p.got.ap)S.have.ap[x]=true;for(const x of p.got.h)S.have.h[x]=true;for(const x of p.got.m)S.have.m[x]=true;save();render()};
+    tr.children[2].appendChild(b);tb.appendChild(tr)}
+  const calls=P.length,mins=P.reduce((a,p)=>a+(p.end-p.start)/60e3,0),units=P.reduce((a,p)=>a+Math.ceil((p.end-p.start)/180e3),0);
+  $("total").innerHTML="";const t=document.createElement("span");
+  t.textContent=calls?`通話 ${calls}回・合計 約${Math.round(mins)}分・料金の目安 約${Math.round(units*S.yen)}円`:"";$("total").appendChild(t);
+  // 部品の表
+  const mk=(id,items,isHave,label,toggle)=>{const g=$(id);g.innerHTML="";for(const x of items){const c=document.createElement("button");c.className="c"+(isHave(x)?" have":"");c.textContent=label(x);c.onclick=()=>{toggle(x);save();render()};g.appendChild(c)}};
+  mk("g-ap",["AM","PM"],x=>S.have.ap[x],x=>x==="AM"?"午前":"午後",x=>S.have.ap[x]=!S.have.ap[x]);
+  mk("g-h",[...Array(12).keys()],x=>S.have.h[x],hName,x=>S.have.h[x]=!S.have.h[x]);
+  mk("g-m",[...Array(60).keys()],x=>S.have.m[x],x=>x+"分",x=>S.have.m[x]=!S.have.m[x]);
+  tick()}
+function tick(){
+  const n=$("next");const now=new Date();const p=P.find(p=>p.end>now);
+  if(!p){n.innerHTML='<div class="when">全部そろっています</div>';return}
+  const diff=Math.max(0,Math.round((p.start-now)/1000)),inCall=p.start<=now;
+  n.innerHTML='<div><div class="sum">次にかける時刻</div><div class="when"></div></div><div class="cd"></div><div class="cov"></div>';
+  n.querySelector(".when").textContent=fmt(p.start);
+  n.querySelector(".cd").textContent=inCall?"いま通話中の時間です":"あと "+(diff>=3600?Math.floor(diff/3600)+"時間":"")+Math.floor(diff%3600/60)+"分"+pad(diff%60)+"秒";
+  n.querySelector(".cov").textContent="そろう部品: "+gotText(p.got)+"（"+Math.round((p.end-p.start)/60e3)+"分つなぐ）"}
+render();setInterval(tick,1000);setInterval(render,60e3);
+}
+</script>
+</body>
+</html>
